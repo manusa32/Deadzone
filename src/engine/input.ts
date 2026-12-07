@@ -1,22 +1,37 @@
 /** Keyboard/mouse, gamepad and touch input normalized to game actions. */
-export type Action = 'sprint' | 'crouch' | 'pause' | 'confirm' | 'back' | 'interact' | 'reload' | 'flashlight' | 'inventory' | 'fire' | 'aim'
+export type Action =
+  | 'sprint'
+  | 'crouch'
+  | 'jump'
+  | 'pause'
+  | 'confirm'
+  | 'back'
+  | 'interact'
+  | 'reload'
+  | 'heal'
+  | 'flashlight'
+  | 'inventory'
+  | 'fire'
+  | 'aim'
 export type InputMethod = 'keyboard' | 'gamepad' | 'touch'
 
 const KEY_BINDINGS: Record<Action, string[]> = {
   sprint: ['ShiftLeft', 'ShiftRight'],
   crouch: ['ControlLeft', 'ControlRight'],
+  jump: ['Space'],
   pause: ['Escape', 'KeyP'],
   confirm: ['Enter', 'NumpadEnter'],
   back: [],
   interact: ['KeyE'],
   reload: ['KeyR'],
+  heal: ['KeyQ'],
   flashlight: ['KeyF'],
   inventory: ['Tab'],
   fire: [],
   aim: [],
 }
 const MOVE_KEYS = { up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'] }
-const PAD_BINDINGS: Record<Action, number[]> = { sprint: [4, 10], crouch: [1], pause: [9], confirm: [0], back: [1], interact: [3], reload: [2], flashlight: [5], inventory: [8], fire: [7], aim: [6] }
+const PAD_BINDINGS: Record<Action, number[]> = { sprint: [10], crouch: [1], jump: [0], pause: [9], confirm: [0], back: [1], interact: [3], reload: [2], heal: [11], flashlight: [5], inventory: [8], fire: [7], aim: [6] }
 
 export class Input {
   readonly move = { x: 0, y: 0 }
