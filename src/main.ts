@@ -58,8 +58,14 @@ async function boot(): Promise<void> {
     document.body.classList.toggle('reduce-motion', data.reducedMotion)
   }
 
+  let pendingStart = false
   const startRun = () => {
-    if (!game) return
+    if (!game) {
+      // Assets are still loading: keep the click and show progress instead of dropping it.
+      pendingStart = true
+      ui.show('boot')
+      return
+    }
     audio.unlock()
     loadSamples()
     audio.startMusic()
@@ -102,6 +108,9 @@ async function boot(): Promise<void> {
   })
   ui.show('boot')
   applySettings(save.data)
+  // The menu stays usable while the physics and model bundles load, so a cold
+  // start on a small host cannot leave the player staring at a dead button.
+  ui.show('title')
 
   let loaded = 0
   const track = <T>(promise: Promise<T>): Promise<T> =>
@@ -174,10 +183,8 @@ async function boot(): Promise<void> {
   })
   new TouchControls(document.getElementById('ui')!, input, () => ui.screen === 'hud')
 
-  window.setTimeout(() => {
-    ui.show('title')
-    ui.setBootProgress(1)
-  }, 260)
+  ui.setBootProgress(1)
+  if (pendingStart) { pendingStart = false; startRun() }
 
   // Read-only hook for automated checks.
   ;(window as unknown as { __game: unknown }).__game = {
