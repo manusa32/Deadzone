@@ -230,7 +230,8 @@ export class Game {
     }
     if (this.toastTimer > 0) this.toastTimer -= dt
 
-    const phase: RunPhase = this.run.phase
+    // `tick` above can end the run, so read the phase through a widening cast.
+    const phase = this.run.phase as RunPhase
     if (phase === 'lost' && !this.ended) {
       this.ended = true
       this.playSample('infected-growl', 'lose', 1)
