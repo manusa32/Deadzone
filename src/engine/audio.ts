@@ -15,6 +15,7 @@ export class Audio {
   private musicTimer = 0
   private musicOn = false
   private buffers = new Map<string, AudioBuffer>()
+  private samples = new Map<string, AudioBuffer>()
 
   constructor() {
     this.ctx = new AudioContext()
@@ -44,6 +45,29 @@ export class Audio {
     const buffer = await this.ctx.decodeAudioData(data)
     this.buffers.set(url, buffer)
     return buffer
+  }
+
+  /** Decode a recorded sound once and keep it under a short name ("pistol-shot"). */
+  async loadSample(name: string, url: string): Promise<boolean> {
+    try {
+      this.samples.set(name, await this.load(url))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Play a previously decoded recording; false when it is missing or audio is still locked. */
+  sample(name: string, volume = 1): boolean {
+    const buffer = this.samples.get(name)
+    if (!buffer || this.ctx.state !== 'running') return false
+    const src = this.ctx.createBufferSource()
+    src.buffer = buffer
+    const gain = this.ctx.createGain()
+    gain.gain.value = volume
+    src.connect(gain).connect(this.sfx)
+    src.start()
+    return true
   }
 
   playBuffer(buffer: AudioBuffer, bus: 'music' | 'sfx' = 'sfx', loop = false): AudioBufferSourceNode {
