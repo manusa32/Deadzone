@@ -35,7 +35,7 @@ describe('run rules', () => {
     run.magazine = 2
     run.reserveAmmo = 5
     expect(reload(run)).toBe(true)
-    expect(run.magazine).toBe(MAGAZINE_SIZE)
+    expect(run.magazine).toBe(7)
     expect(run.reserveAmmo).toBe(0)
 
     expect(reload(run)).toBe(false)
@@ -86,10 +86,10 @@ describe('run rules', () => {
   it('heals only when a medkit is available and health is missing', () => {
     const run = createRun()
     expect(heal(run)).toBe(false)
-    damage(run, 40)
+    damage(run, 60)
     expect(heal(run)).toBe(true)
     expect(run.medkits).toBe(CONFIG.run.startMedkits - 1)
-    expect(run.health).toBe(CONFIG.run.maxHealth - 40 + CONFIG.weapon.medkitHeal)
+    expect(run.health).toBe(CONFIG.run.maxHealth - 60 + CONFIG.weapon.medkitHeal)
     expect(heal(run)).toBe(false)
   })
 
