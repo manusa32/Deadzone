@@ -1,8 +1,8 @@
-import type { Input } from '../engine/input'
+import type { Action, Input } from '../engine/input'
 
 /**
- * On-screen touch controls: a floating stick on the left half, drag-to-look on the right half,
- * and JUMP / DASH buttons. Enabled automatically on the first touch.
+ * Touch layer: floating stick on the left half, drag-to-look on the right half, and action
+ * buttons for fire/aim/jump/reload/interact/medkit. Shown by `body.has-touch`.
  */
 export class TouchControls {
   private stickId: number | null = null
@@ -14,17 +14,23 @@ export class TouchControls {
 
   constructor(root: HTMLElement, private readonly input: Input, private readonly active: () => boolean) {
     const layer = root.querySelector<HTMLElement>('.touch')!
-    this.stick = layer.querySelector('.touch-stick')!
+    this.stick = layer.querySelector<HTMLElement>('.touch-stick')!
     this.knob = this.stick.querySelector('i')!
-    const radius = 56
+    const radius = 54
 
     const enable = () => document.body.classList.add('has-touch')
     if (matchMedia('(pointer: coarse)').matches) enable()
     window.addEventListener('touchstart', enable, { once: true, passive: true })
-    // Any touch switches hints/prompts to touch, even taps on menu buttons.
-    window.addEventListener('pointerdown', e => {
-      if (e.pointerType === 'touch') this.input.method = 'touch'
-    }, { capture: true })
+    window.addEventListener(
+      'pointerdown',
+      e => {
+        if (e.pointerType === 'touch') {
+          this.input.method = 'touch'
+          enable()
+        }
+      },
+      { capture: true },
+    )
 
     const canvas = document.querySelector<HTMLCanvasElement>('#game')!
     canvas.addEventListener('pointerdown', e => {
@@ -40,6 +46,7 @@ export class TouchControls {
         this.last = { x: e.clientX, y: e.clientY }
       }
     })
+
     window.addEventListener('pointermove', e => {
       if (e.pointerId === this.stickId) {
         let dx = e.clientX - this.origin.x
@@ -56,6 +63,7 @@ export class TouchControls {
         this.last = { x: e.clientX, y: e.clientY }
       }
     })
+
     const end = (e: PointerEvent) => {
       if (e.pointerId === this.stickId) {
         this.stickId = null
@@ -69,12 +77,14 @@ export class TouchControls {
     window.addEventListener('pointercancel', end)
 
     for (const btn of layer.querySelectorAll<HTMLElement>('[data-touch]')) {
-      const action = btn.dataset.touch as 'jump' | 'dash'
+      const action = btn.dataset.touch as Action
       btn.addEventListener('pointerdown', e => {
         e.preventDefault()
+        e.stopPropagation()
         btn.setPointerCapture(e.pointerId)
         btn.classList.add('is-down')
         this.input.setTouchButton(action, true)
+        this.input.setTouchButton(action, false)
       })
       const up = () => {
         btn.classList.remove('is-down')
@@ -82,6 +92,7 @@ export class TouchControls {
       }
       btn.addEventListener('pointerup', up)
       btn.addEventListener('pointercancel', up)
+      btn.addEventListener('pointerleave', up)
     }
   }
 }
