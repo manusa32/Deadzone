@@ -31,7 +31,13 @@ const KEY_BINDINGS: Record<Action, string[]> = {
   aim: [],
 }
 const MOVE_KEYS = { up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'] }
-const PAD_BINDINGS: Record<Action, number[]> = { sprint: [10], crouch: [1], jump: [0], pause: [9], confirm: [0], back: [1], interact: [3], reload: [2], heal: [11], flashlight: [5], inventory: [8], fire: [7], aim: [6] }
+const PAD_BINDINGS: Record<Action, number[]> = { sprint: [4, 10], crouch: [1], jump: [0], pause: [9], confirm: [0], back: [1], interact: [3], reload: [2], heal: [11], flashlight: [5], inventory: [8], fire: [7], aim: [6] }
+
+/** Standard-mapping D-pad buttons: 12 up, 13 down, 14 left, 15 right. */
+const PAD_DPAD = { up: 12, down: 13, left: 14, right: 15 }
+
+/** Radians per second of camera turn at full stick deflection. */
+const PAD_LOOK_SPEED = 2.7
 
 export class Input {
   readonly move = { x: 0, y: 0 }
@@ -108,9 +114,13 @@ export class Input {
       const dead = (v: number) => Math.abs(v) < 0.18 ? 0 : v
       const lx = dead(pad.axes[0] ?? 0); const ly = dead(pad.axes[1] ?? 0)
       const rx = dead(pad.axes[2] ?? 0); const ry = dead(pad.axes[3] ?? 0)
+      const pressed = (i: number) => pad.buttons[i]?.pressed === true
+      const dpadX = (pressed(PAD_DPAD.right) ? 1 : 0) - (pressed(PAD_DPAD.left) ? 1 : 0)
+      const dpadY = (pressed(PAD_DPAD.up) ? 1 : 0) - (pressed(PAD_DPAD.down) ? 1 : 0)
       if (lx || ly || rx || ry || pad.buttons.some(b => b.pressed)) this.method = 'gamepad'
       if (lx || ly) { x = lx; y = -ly }
-      this.look.x += rx * 2.5 * frameSeconds; this.look.y += ry * 2.5 * frameSeconds
+      else if (dpadX || dpadY) { x = dpadX; y = dpadY }
+      this.look.x += rx * PAD_LOOK_SPEED * frameSeconds; this.look.y += ry * PAD_LOOK_SPEED * frameSeconds
       for (const [action, buttons] of Object.entries(PAD_BINDINGS) as [Action, number[]][]) {
         if (buttons.some(i => pad.buttons[i]?.pressed)) this.held_.add(action)
         if (buttons.some(i => pad.buttons[i]?.pressed && !this.padPrev[i])) this.pressed_.add(action)
