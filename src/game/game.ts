@@ -230,7 +230,8 @@ export class Game {
     }
     if (this.toastTimer > 0) this.toastTimer -= dt
 
-    if (this.run.phase === 'lost' && !this.ended) {
+    const phase: RunPhase = this.run.phase
+    if (phase === 'lost' && !this.ended) {
       this.ended = true
       this.playSample('infected-growl', 'lose', 1)
       this.audio.play('lose')

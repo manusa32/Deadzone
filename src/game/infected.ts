@@ -37,7 +37,7 @@ export class InfectedPack {
       group.position.set(start.x, start.y, start.z)
       const visual = this.createVisual(spawn.kind)
       group.add(visual)
-      scene.add(group)
+      this.scene.add(group)
       this.enemies.push({
         kind: spawn.kind,
         group,
@@ -67,6 +67,11 @@ export class InfectedPack {
       enemy.group.add(visual)
       enemy.visual = visual
     }
+  }
+
+  /** Which infected kinds currently render a real GLB model instead of a placeholder. */
+  get modelNames(): string[] {
+    return [...this.templates.keys()]
   }
 
   get aliveCount(): number {

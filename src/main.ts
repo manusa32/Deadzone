@@ -112,13 +112,14 @@ async function boot(): Promise<void> {
     })
   ui.setBootProgress(0.08)
 
-  const [{ Game }, { Renderer, suggestQuality }, physics, models] = await Promise.all([
+  const [{ Game }, { Renderer, suggestQuality }, physicsModule, models] = await Promise.all([
     track(import('./game/game')),
     track(import('./engine/renderer')),
     track(import('./engine/physics')),
     track(loadModels()),
   ])
-  await physics.initPhysics()
+  await physicsModule.initPhysics()
+  const physics = new physicsModule.Physics()
 
   if (firstRun) {
     save.update({ quality: suggestQuality() })

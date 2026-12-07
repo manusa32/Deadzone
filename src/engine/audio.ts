@@ -5,7 +5,20 @@
  * The starter ships no audio files: SFX are synthesized and the music is a generative ambient
  * pad. To use recorded assets, `load(url)` an AudioBuffer and `playBuffer()` it on either bus.
  */
-export type Sfx = 'pickup' | 'jump' | 'land' | 'hurt' | 'ui' | 'win' | 'lose' | 'dash'
+export type Sfx =
+  | 'pickup'
+  | 'jump'
+  | 'land'
+  | 'hurt'
+  | 'ui'
+  | 'win'
+  | 'lose'
+  | 'dash'
+  | 'shot'
+  | 'reload'
+  | 'empty'
+  | 'hit'
+  | 'kill'
 
 export class Audio {
   readonly ctx: AudioContext
@@ -102,6 +115,11 @@ export class Audio {
       case 'hurt': tone(220, 90, 0.28, 'sawtooth', 0.22); break
       case 'ui': tone(660, 700, 0.06, 'triangle', 0.18); break
       case 'dash': tone(500, 180, 0.18, 'sawtooth', 0.1); break
+      case 'shot': tone(240, 60, 0.09, 'square', 0.3); tone(90, 40, 0.16, 'sawtooth', 0.22); break
+      case 'reload': tone(420, 260, 0.06, 'square', 0.12); tone(300, 200, 0.08, 'square', 0.12, 0.12); break
+      case 'empty': tone(180, 150, 0.05, 'square', 0.12); break
+      case 'hit': tone(520, 300, 0.07, 'triangle', 0.18); break
+      case 'kill': tone(160, 60, 0.24, 'sawtooth', 0.2); break
       case 'win': [523, 659, 784, 1047].forEach((f, i) => tone(f, f * 1.01, 0.3, 'triangle', 0.25, i * 0.11)); break
       case 'lose': [392, 330, 262].forEach((f, i) => tone(f, f * 0.98, 0.38, 'sine', 0.25, i * 0.16)); break
     }

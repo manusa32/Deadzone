@@ -16,8 +16,6 @@ export type UiActions = {
   settings(patch: Partial<SaveData>): void
 }
 
-const QUALITIES: Quality[] = ['low', 'medium', 'high']
-
 /** All DOM lives here; the game only hands over `Hud` snapshots and run results. */
 export class Ui {
   screen: Screen = 'boot'
