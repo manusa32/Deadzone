@@ -4,7 +4,16 @@ import { Input } from '../src/engine/input'
 let listeners: Map<string, Set<(event: any) => void>>
 let pads: Array<Gamepad | null>
 let input: Input
-const canvas = {} as HTMLCanvasElement
+// The Input class binds its own pointer-lock events on the canvas, so the stub forwards them
+// into the same listener registry the window stub uses.
+const canvas = {
+  addEventListener(type: string, listener: (event: any) => void) {
+    if (!listeners.has(type)) listeners.set(type, new Set())
+    listeners.get(type)!.add(listener)
+  },
+  removeEventListener(type: string, listener: (event: any) => void) { listeners.get(type)?.delete(listener) },
+  requestPointerLock() {},
+} as unknown as HTMLCanvasElement
 function pad(index = 0): Gamepad {
   return { index, id: `pad-${index}`, connected: true, mapping: 'standard',
     axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
