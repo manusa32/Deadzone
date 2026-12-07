@@ -1,161 +1,152 @@
 import * as THREE from 'three'
-import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RAPIER, type Physics } from '../engine/physics'
 import { CONFIG } from './config'
 
-export type PlayerIntent = { moveX: number; moveY: number; sprint: boolean; crouch: boolean }
 const P = CONFIG.player
-const UP = new THREE.Vector3(0, 1, 0)
 
-/** Kinematic third-person movement controller; logical root owns physics, camera and animation. */
-export class Player {
-  readonly root = new THREE.Group()
-  readonly body: RAPIER.RigidBody
-  readonly collider: RAPIER.Collider
-  readonly velocity = new THREE.Vector3()
-  facing = 0
-  private readonly controller: RAPIER.KinematicCharacterController
-  private readonly model = new THREE.Group()
-  private mixer?: THREE.AnimationMixer
-  private actions = new Map<string, THREE.AnimationAction>()
-  private currentAction?: THREE.AnimationAction
-  private lastCrouch = false
-  private walkClock = 0
-  readonly shadow: THREE.Mesh
-
-  constructor(private readonly physics: Physics, spawn: THREE.Vector3) {
-    const world = physics.world
-    this.body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, spawn.y, spawn.z))
-    this.collider = world.createCollider(RAPIER.ColliderDesc.capsule(P.halfHeight, P.radius).setFriction(0), this.body)
-    this.controller = world.createCharacterController(0.025)
-    this.controller.enableAutostep(0.32, 0.22, false)
-    this.controller.enableSnapToGround(0.32)
-    this.controller.setMaxSlopeClimbAngle(THREE.MathUtils.degToRad(44))
-    this.controller.setMinSlopeSlideAngle(THREE.MathUtils.degToRad(34))
-    this.root.position.copy(spawn)
-    this.model.add(this.buildPlaceholder())
-    this.root.add(this.model)
-    physics.bind(this.body, this.root)
-    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.46, 24), new THREE.MeshBasicMaterial({ color: '#070a0a', transparent: true, opacity: 0.38, depthWrite: false }))
-    this.shadow.rotation.x = -Math.PI / 2
-    this.shadow.position.set(spawn.x, 0.025, spawn.z)
-    this.shadow.renderOrder = 1
-  }
-
-  get position(): THREE.Vector3 { const p = this.body.translation(); return new THREE.Vector3(p.x, p.y, p.z) }
-  get crouching(): boolean { return this.lastCrouch }
-
-  /** Install a completed generated GLB and its baked clips without changing the physics root. */
-  setVisual(gltf: GLTF): void {
-    for (const child of [...this.model.children]) {
-      this.model.remove(child)
-      child.traverse(node => {
-        const mesh = node as THREE.Mesh
-        if (mesh.geometry && !mesh.userData.shared) mesh.geometry.dispose()
-        if (mesh.material) for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) material.dispose()
-      })
-    }
-    const object = gltf.scene
-    const box = new THREE.Box3().setFromObject(object)
-    const height = Math.max(0.01, box.max.y - box.min.y)
-    const scale = 1.78 / height
-    object.scale.setScalar(scale)
-    object.position.set(0, -box.min.y * scale - 0.88, 0)
-    // Generated glTF characters face +Z; the controller and camera use local -Z.
-    const aligned = new THREE.Group()
-    aligned.rotation.y = Math.PI
-    aligned.add(object)
-    this.model.add(aligned)
-    this.mixer = new THREE.AnimationMixer(object)
-    this.actions.clear()
-    for (const clip of gltf.animations) {
-      const key = /idle|stand/i.test(clip.name) ? 'idle' : /run|jog/i.test(clip.name) ? 'run' : /walk|move|locomotion/i.test(clip.name) ? 'walk' : clip.name.toLowerCase()
-      if (!this.actions.has(key)) this.actions.set(key, this.mixer.clipAction(clip))
-    }
-    this.playAction('idle')
-  }
-
-  step(dt: number, intent: PlayerIntent, cameraYaw: number): void {
-    const forward = new THREE.Vector3(-Math.sin(cameraYaw), 0, -Math.cos(cameraYaw))
-    const right = new THREE.Vector3().crossVectors(forward, UP)
-    const wish = new THREE.Vector3().addScaledVector(right, intent.moveX).addScaledVector(forward, intent.moveY)
-    const wishLen = Math.min(1, wish.length())
-    if (wishLen > 0.01) wish.normalize()
-    const speed = (intent.crouch ? P.crouchSpeed : intent.sprint ? P.sprintSpeed : P.walkSpeed) * wishLen
-    const target = wish.multiplyScalar(speed)
-    const horizontal = new THREE.Vector3(this.velocity.x, 0, this.velocity.z)
-    horizontal.lerp(target, 1 - Math.exp(-P.acceleration * dt))
-    this.velocity.x = horizontal.x
-    this.velocity.z = horizontal.z
-    this.velocity.y = Math.max(P.maxFall, this.velocity.y + P.gravity * dt)
-    if (wishLen > 0.08) this.facing = dampAngle(this.facing, Math.atan2(-target.x, -target.z), P.turnSpeed, dt)
-    this.lastCrouch = intent.crouch
-    const desired = this.velocity.clone().multiplyScalar(dt)
-    this.controller.computeColliderMovement(this.collider, desired)
-    const moved = this.controller.computedMovement()
-    if (this.velocity.y > 0 && moved.y < desired.y - 1e-3) this.velocity.y = 0
-    if (this.controller.computedGrounded() && this.velocity.y < 0) this.velocity.y = -1
-    const cur = this.body.translation()
-    this.body.setNextKinematicTranslation({ x: cur.x + moved.x, y: cur.y + moved.y, z: cur.z + moved.z })
-  }
-
-  teleport(to: THREE.Vector3): void {
-    this.body.setTranslation(to, true)
-    this.body.setNextKinematicTranslation(to)
-    this.velocity.set(0, 0, 0)
-    this.root.position.copy(to)
-    this.physics.snap(this.body)
-  }
-
-  animate(dt: number, invulnerable: boolean, aiming: boolean): void {
-    const speed = Math.hypot(this.velocity.x, this.velocity.z)
-    this.model.rotation.y = this.facing
-    this.walkClock += dt * Math.min(speed, 6)
-    const locomotion = speed > 3.1 ? 'run' : speed > 0.25 ? 'walk' : 'idle'
-    this.playAction(locomotion)
-    if (this.currentAction) this.currentAction.timeScale = this.lastCrouch ? 0.62 : aiming ? 0.78 : 1
-    this.mixer?.update(dt)
-    this.model.position.y = Math.abs(Math.sin(this.walkClock * 2.8)) * Math.min(speed / 12, 0.055)
-    this.model.scale.x = aiming ? 0.985 : 1
-    this.model.visible = !invulnerable || Math.floor(performance.now() / 90) % 2 === 0
-    this.shadow.position.x = this.root.position.x
-    this.shadow.position.z = this.root.position.z
-  }
-
-  private playAction(name: string): void {
-    const action = this.actions.get(name) ?? (name === 'run' ? this.actions.get('walk') : this.actions.get('idle'))
-    if (!action || action === this.currentAction) return
-    action.reset().fadeIn(0.2).play()
-    this.currentAction?.fadeOut(0.2)
-    this.currentAction = action
-  }
-
-  private buildPlaceholder(): THREE.Group {
-    const g = new THREE.Group()
-    const cloth = new THREE.MeshStandardMaterial({ color: '#343c39', roughness: 0.92 })
-    const jacket = new THREE.MeshStandardMaterial({ color: '#665845', roughness: 0.88 })
-    const skin = new THREE.MeshStandardMaterial({ color: '#8c7362', roughness: 0.9 })
-    const orange = new THREE.MeshStandardMaterial({ color: '#9a6037', roughness: 0.8 })
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.33, 0.42, 5, 10), jacket)
-    torso.position.y = 0.02
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), skin)
-    head.position.y = 0.68
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.23, 10, 8), cloth)
-    hair.position.set(0, 0.78, 0.025)
-    hair.scale.set(1, 0.66, 0.9)
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.65, 0.32), cloth)
-    legs.position.y = -0.52
-    legs.position.z = 0.02
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.5, 0.18), orange)
-    pack.position.set(0, 0.14, 0.36)
-    for (const mesh of [torso, head, hair, legs, pack]) { mesh.castShadow = true; g.add(mesh) }
-    return g
-  }
+export type PlayerStep = {
+  jumped: boolean
+  landed: boolean
+  speed: number
+  /** 0..1 how far the player's footsteps carry, used by infected hearing. */
+  noise: number
 }
 
-function dampAngle(from: number, to: number, lambda: number, dt: number): number {
-  let delta = (to - from) % (Math.PI * 2)
-  if (delta > Math.PI) delta -= Math.PI * 2
-  if (delta < -Math.PI) delta += Math.PI * 2
-  return from + delta * (1 - Math.exp(-lambda * dt))
+/**
+ * Kinematic capsule driven by Rapier's character controller: stable stairs/slopes, explicit
+ * gravity and jump, and no tunnelling through the level at sprint speed.
+ */
+export class Player {
+  readonly body: RAPIER.RigidBody
+  readonly collider: RAPIER.Collider
+  readonly position = new THREE.Vector3()
+  readonly velocity = new THREE.Vector3()
+  grounded = false
+  private readonly controller: RAPIER.KinematicCharacterController
+  private readonly modelRoot = new THREE.Group()
+  private model?: THREE.Object3D
+  private facing = Math.PI
+  private bob = 0
+  private speed = 0
+
+  constructor(private readonly physics: Physics, scene: THREE.Scene, spawn: THREE.Vector3) {
+    const bodyY = spawn.y + P.radius + P.halfHeight
+    this.body = physics.world.createRigidBody(
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, bodyY, spawn.z),
+    )
+    this.collider = physics.world.createCollider(
+      RAPIER.ColliderDesc.capsule(P.halfHeight, P.radius).setFriction(0.2),
+      this.body,
+    )
+    this.controller = physics.world.createCharacterController(0.02)
+    this.controller.enableAutostep(0.45, 0.3, true)
+    this.controller.enableSnapToGround(0.4)
+    this.controller.setMaxSlopeClimbAngle((50 * Math.PI) / 180)
+    this.controller.setMinSlopeSlideAngle((40 * Math.PI) / 180)
+    this.controller.setApplyImpulsesToDynamicBodies(true)
+    this.controller.setCharacterMass(72)
+    this.position.set(spawn.x, bodyY, spawn.z)
+    this.modelRoot.position.set(spawn.x, spawn.y, spawn.z)
+    scene.add(this.modelRoot)
+  }
+
+  /** Fit a loaded GLB to the capsule height and centre it on the collider. */
+  setModel(root: THREE.Object3D): void {
+    this.model?.removeFromParent()
+    const bounds = new THREE.Box3().setFromObject(root)
+    const height = Math.max(bounds.getSize(new THREE.Vector3()).y, 0.001)
+    root.scale.setScalar(1.78 / height)
+    root.traverse(child => {
+      const mesh = child as THREE.Mesh
+      if (mesh.isMesh) {
+        mesh.castShadow = true
+        mesh.receiveShadow = true
+        mesh.frustumCulled = false
+      }
+    })
+    const fitted = new THREE.Box3().setFromObject(root)
+    const center = fitted.getCenter(new THREE.Vector3())
+    root.position.x -= center.x
+    root.position.z -= center.z
+    root.position.y -= fitted.min.y
+    this.model = root
+    this.modelRoot.add(root)
+  }
+
+  reset(spawn: THREE.Vector3): void {
+    const bodyY = spawn.y + P.radius + P.halfHeight
+    this.body.setTranslation({ x: spawn.x, y: bodyY, z: spawn.z }, true)
+    this.body.setNextKinematicTranslation({ x: spawn.x, y: bodyY, z: spawn.z })
+    this.physics.snap(this.body)
+    this.position.set(spawn.x, bodyY, spawn.z)
+    this.velocity.set(0, 0, 0)
+    this.facing = Math.PI
+    this.grounded = true
+    this.speed = 0
+    this.modelRoot.position.set(spawn.x, spawn.y, spawn.z)
+    this.modelRoot.rotation.set(0, this.facing, 0)
+  }
+
+  /** One fixed step. `wish` is a normalised world-space direction. */
+  step(dt: number, wish: THREE.Vector3, opts: { sprint: boolean; crouch: boolean; jump: boolean }): PlayerStep {
+    const maxSpeed = opts.crouch ? P.crouchSpeed : opts.sprint ? P.sprintSpeed : P.walkSpeed
+    const k = 1 - Math.exp(-P.acceleration * dt)
+    this.velocity.x += (wish.x * maxSpeed - this.velocity.x) * k
+    this.velocity.z += (wish.z * maxSpeed - this.velocity.z) * k
+
+    const wasGrounded = this.grounded
+    let jumped = false
+    if (opts.jump && this.grounded) {
+      this.velocity.y = P.jumpSpeed
+      this.grounded = false
+      jumped = true
+    }
+    this.velocity.y = Math.max(P.maxFall, this.velocity.y + P.gravity * dt)
+
+    this.controller.computeColliderMovement(this.collider, {
+      x: this.velocity.x * dt,
+      y: this.velocity.y * dt,
+      z: this.velocity.z * dt,
+    })
+    const moved = this.controller.computedMovement()
+    const current = this.body.translation()
+    const next = { x: current.x + moved.x, y: current.y + moved.y, z: current.z + moved.z }
+    this.body.setNextKinematicTranslation(next)
+    this.position.set(next.x, next.y, next.z)
+
+    this.grounded = this.controller.computedGrounded()
+    if (this.grounded && this.velocity.y < 0) this.velocity.y = -1.6
+    this.speed = dt > 0 ? Math.hypot(moved.x, moved.z) / dt : 0
+    const landed = !wasGrounded && this.grounded && !jumped
+    const moving = Math.hypot(this.velocity.x, this.velocity.z)
+    const noise = opts.crouch ? 0.12 : opts.sprint && moving > 0.5 ? 1 : moving > 0.4 ? 0.45 : 0
+    return { jumped, landed, speed: this.speed, noise }
+  }
+
+  /** Sync the model, face the travel direction and add a small run bob. */
+  updateVisual(dt: number, aiming: boolean): void {
+    const groundY = this.position.y - (P.halfHeight + P.radius)
+    this.modelRoot.position.set(this.position.x, groundY, this.position.z)
+    const horizontal = Math.hypot(this.velocity.x, this.velocity.z)
+    if (horizontal > 0.25) {
+      const wanted = Math.atan2(this.velocity.x, this.velocity.z)
+      let delta = wanted - this.facing
+      while (delta > Math.PI) delta -= Math.PI * 2
+      while (delta < -Math.PI) delta += Math.PI * 2
+      this.facing += delta * Math.min(1, dt * 12)
+    }
+    this.bob += dt * horizontal * 2.4
+    const bobAmount = this.grounded ? Math.abs(Math.sin(this.bob)) * 0.045 : 0
+    this.modelRoot.rotation.set(0, this.facing, aiming ? 0 : 0)
+    this.modelRoot.position.y = groundY + bobAmount
+    if (this.model) this.model.rotation.z = aiming ? 0 : Math.sin(this.bob) * 0.02
+  }
+
+  get horizontalSpeed(): number {
+    return Math.hypot(this.velocity.x, this.velocity.z)
+  }
+
+  get isMoving(): boolean {
+    return this.horizontalSpeed > 0.3
+  }
 }

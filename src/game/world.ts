@@ -1,278 +1,300 @@
 import * as THREE from 'three'
 import type { Physics } from '../engine/physics'
+import type { PickupKind } from './rules'
 
-export type PickupSpot = { kind: 'ammo' | 'medkit' | 'scrap' | 'evidence'; position: THREE.Vector3 }
+export type PickupSpot = { kind: PickupKind; position: THREE.Vector3 }
+export type EnemyRoute = { kind: 'sporebound' | 'vine-ripper'; route: THREE.Vector3[] }
+export type Obstacle = { x: number; z: number; hx: number; hz: number }
 
-/** A compact, readable abandoned-city block built from authored original geometry. */
+type Building = { x: number; z: number; w: number; d: number; h: number; tint: number }
+
+/** Two rows of abandoned blocks around one main street — the playable quarantine zone. */
+const BUILDINGS: Building[] = [
+  { x: -17, z: 24, w: 11, d: 12, h: 19, tint: 0x2b2f36 },
+  { x: -16, z: 6, w: 10, d: 14, h: 27, tint: 0x262b31 },
+  { x: -18, z: -10, w: 12, d: 16, h: 15, tint: 0x30343a },
+  { x: -15, z: -27, w: 10, d: 12, h: 23, tint: 0x24282e },
+  { x: 17, z: 27, w: 11, d: 12, h: 21, tint: 0x2a2e35 },
+  { x: 16, z: 8, w: 11, d: 14, h: 31, tint: 0x272b32 },
+  { x: 18, z: -9, w: 10, d: 16, h: 17, tint: 0x2f333a },
+  { x: 15, z: -27, w: 10, d: 13, h: 25, tint: 0x242930 },
+]
+
 export class World {
   readonly scene = new THREE.Scene()
-  readonly sun: THREE.DirectionalLight
-  readonly spawn = new THREE.Vector3(0, 0.92, 31)
-  readonly enemySpots = [new THREE.Vector3(-1.8, 0.92, 8), new THREE.Vector3(2.8, 0.92, -12)]
+  /** Feet position of the player spawn. */
+  readonly spawn = new THREE.Vector3(0, 0.02, 26)
+  readonly signalPosition = new THREE.Vector3(-2, 0.02, -31)
+  readonly bounds = { minX: -28, maxX: 28, minZ: -35, maxZ: 35 }
+  /** Coarse circles/boxes used by infected steering and for keeping the player in bounds. */
+  readonly obstacles: Obstacle[] = []
   readonly pickupSpots: PickupSpot[] = [
-    { kind: 'ammo', position: new THREE.Vector3(-3.3, 0.45, 20) },
-    { kind: 'scrap', position: new THREE.Vector3(3.2, 0.4, 8) },
-    { kind: 'medkit', position: new THREE.Vector3(4.4, 0.45, -2) },
-    { kind: 'evidence', position: new THREE.Vector3(-0.6, 0.45, -17) },
-    { kind: 'ammo', position: new THREE.Vector3(-4.2, 0.45, -24) },
+    { kind: 'ammo', position: new THREE.Vector3(5.5, 0.45, 19) },
+    { kind: 'ammo', position: new THREE.Vector3(-9, 0.45, 2) },
+    { kind: 'ammo', position: new THREE.Vector3(8.5, 0.45, -18) },
+    { kind: 'medkit', position: new THREE.Vector3(3.5, 0.45, -2) },
+    { kind: 'medkit', position: new THREE.Vector3(-5, 0.45, -18) },
+    { kind: 'scrap', position: new THREE.Vector3(-6, 0.45, 12) },
+    { kind: 'scrap', position: new THREE.Vector3(7.5, 0.45, -6) },
+    { kind: 'scrap', position: new THREE.Vector3(-7, 0.45, -25) },
+    { kind: 'evidence', position: new THREE.Vector3(6.5, 0.45, 22) },
   ]
-  readonly signalPosition = new THREE.Vector3(0, 0.92, -34)
-  readonly signal: THREE.Group
-  private lights: THREE.PointLight[] = []
+  readonly enemyRoutes: EnemyRoute[] = [
+    { kind: 'sporebound', route: [new THREE.Vector3(-3, 0.02, 17), new THREE.Vector3(-3, 0.02, 3), new THREE.Vector3(3, 0.02, -5)] },
+    { kind: 'vine-ripper', route: [new THREE.Vector3(7, 0.02, 10), new THREE.Vector3(7, 0.02, -12), new THREE.Vector3(2, 0.02, -21)] },
+    { kind: 'sporebound', route: [new THREE.Vector3(-6, 0.02, -9), new THREE.Vector3(-6, 0.02, -26), new THREE.Vector3(-1, 0.02, -29)] },
+    { kind: 'vine-ripper', route: [new THREE.Vector3(4, 0.02, 30), new THREE.Vector3(-4, 0.02, 30)] },
+  ]
+
+  private readonly beacon = new THREE.Group()
+  private readonly beaconCore = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.42, 1),
+    new THREE.MeshStandardMaterial({ color: '#7ff2ff', emissive: '#3fe6ff', emissiveIntensity: 2.4, toneMapped: false }),
+  )
+  private readonly beaconLight = new THREE.PointLight('#4fe3ff', 18, 26, 2)
+  private readonly lampLights: THREE.PointLight[] = []
+  private readonly windowMatrices: THREE.Matrix4[] = []
   private time = 0
 
-  constructor(private readonly physics: Physics, shadowMapSize: number) {
-    this.scene.background = new THREE.Color('#66706a')
-    this.scene.fog = new THREE.Fog('#66706a', 30, 92)
-    this.scene.add(new THREE.HemisphereLight('#c6cec3', '#222a28', 1.05))
-    const ambient = new THREE.AmbientLight('#d2c9ae', 0.28)
-    this.scene.add(ambient)
-    this.sun = new THREE.DirectionalLight('#d0c3a3', 1.75)
-    this.sun.position.set(-20, 30, 12)
-    this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(shadowMapSize, shadowMapSize)
-    this.sun.shadow.camera.left = -42
-    this.sun.shadow.camera.right = 42
-    this.sun.shadow.camera.top = 62
-    this.sun.shadow.camera.bottom = -62
-    this.sun.shadow.camera.near = 1
-    this.sun.shadow.camera.far = 100
-    this.sun.shadow.bias = -0.00035
-    this.sun.shadow.normalBias = 0.035
-    this.scene.add(this.sun, this.sun.target)
-    this.buildStreet()
-    this.buildBuildings()
-    this.buildWrecks()
-    this.buildOvergrowth()
-    this.signal = this.buildSignal()
-  }
+  constructor() {
+    this.scene.background = new THREE.Color('#070b10')
+    this.scene.fog = new THREE.FogExp2('#0a1017', 0.021)
 
-  update(dt: number, focus: THREE.Vector3): void {
-    this.time += dt
-    this.sun.position.set(focus.x - 20, focus.y + 28, focus.z + 18)
-    this.sun.target.position.copy(focus)
-    for (let i = 0; i < this.lights.length; i++) {
-      const pulse = 0.92 + Math.sin(this.time * (1.2 + i * 0.09) + i) * 0.06
-      this.lights[i].intensity = 0.55 * pulse
-    }
-    this.signal.rotation.y = Math.sin(this.time * 0.12) * 0.05
-  }
+    const hemi = new THREE.HemisphereLight('#5b7f9e', '#0a0d11', 0.75)
+    this.scene.add(hemi)
 
-  setSignalActive(active: boolean): void {
-    const lamp = this.signal.userData.lamp as THREE.Mesh
-    ;(lamp.material as THREE.MeshStandardMaterial).emissiveIntensity = active ? 2.2 : 0.32
-    this.signal.userData.active = active
-  }
+    const moon = new THREE.DirectionalLight('#a8c8ea', 1.15)
+    moon.position.set(-24, 38, 18)
+    moon.castShadow = true
+    moon.shadow.mapSize.set(2048, 2048)
+    moon.shadow.camera.left = -42
+    moon.shadow.camera.right = 42
+    moon.shadow.camera.top = 42
+    moon.shadow.camera.bottom = -42
+    moon.shadow.camera.far = 110
+    moon.shadow.bias = -0.0008
+    this.scene.add(moon)
+    this.scene.add(moon.target)
 
-  private buildStreet(): void {
-    const concrete = new THREE.MeshStandardMaterial({ color: '#565d58', roughness: 0.97 })
-    const asphalt = new THREE.MeshStandardMaterial({ color: '#303735', roughness: 1 })
-    const curb = new THREE.MeshStandardMaterial({ color: '#777c72', roughness: 1 })
-    const ground = new THREE.Mesh(new THREE.BoxGeometry(54, 0.6, 94), concrete)
-    ground.position.set(0, -0.32, -2)
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(96, 104),
+      new THREE.MeshStandardMaterial({ color: '#15191d', roughness: 0.94, metalness: 0.05 }),
+    )
+    ground.rotation.x = -Math.PI / 2
     ground.receiveShadow = true
     this.scene.add(ground)
-    this.physics.addStaticBox(ground.position, new THREE.Vector3(54, 0.6, 94))
-    const road = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.035, 92), asphalt)
-    road.position.set(0, 0.002, -2)
-    road.receiveShadow = true
-    this.scene.add(road)
-    for (const x of [-8.3, 8.3]) {
-      const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.16, 92), curb)
-      sidewalk.position.set(x, 0.04, -2)
-      sidewalk.receiveShadow = true
-      this.scene.add(sidewalk)
-      this.physics.addStaticBox(sidewalk.position, new THREE.Vector3(1.1, 0.16, 92))
+
+    this.buildRoad()
+    for (const b of BUILDINGS) this.addBuilding(b)
+    this.addWindows()
+    this.addProps()
+    this.addSignal()
+    this.addPerimeter()
+  }
+
+  /** Register static colliders. Called once, after the physics world exists. */
+  build(physics: Physics): void {
+    physics.addStaticBox(new THREE.Vector3(0, -0.5, 0), new THREE.Vector3(96, 1, 104))
+    for (const b of BUILDINGS) {
+      physics.addStaticBox(new THREE.Vector3(b.x, b.h / 2, b.z), new THREE.Vector3(b.w, b.h, b.d))
     }
-    const lineMat = new THREE.MeshBasicMaterial({ color: '#a79265', transparent: true, opacity: 0.25 })
-    for (let z = -43; z < 42; z += 7) {
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.012, 2.6), lineMat)
-      dash.position.set(0, 0.027, z)
+    for (const o of this.obstacles) {
+      physics.addStaticBox(new THREE.Vector3(o.x, 1.4, o.z), new THREE.Vector3(o.hx * 2, 2.8, o.hz * 2))
+    }
+    const { minX, maxX, minZ, maxZ } = this.bounds
+    const wall = new THREE.Vector3(1, 4, 1)
+    physics.addStaticBox(new THREE.Vector3(minX - 0.5, 2, 0), new THREE.Vector3(wall.x, wall.y, 74))
+    physics.addStaticBox(new THREE.Vector3(maxX + 0.5, 2, 0), new THREE.Vector3(wall.x, wall.y, 74))
+    physics.addStaticBox(new THREE.Vector3(0, 2, minZ - 0.5), new THREE.Vector3(60, wall.y, wall.z))
+    physics.addStaticBox(new THREE.Vector3(0, 2, maxZ + 0.5), new THREE.Vector3(60, wall.y, wall.z))
+    physics.addStaticBox(new THREE.Vector3(this.signalPosition.x, 3.5, this.signalPosition.z), new THREE.Vector3(0.5, 7, 0.5))
+  }
+
+  update(dt: number): void {
+    this.time += dt
+    const pulse = 0.6 + Math.abs(Math.sin(this.time * 1.6)) * 0.9
+    const mat = this.beaconCore.material as THREE.MeshStandardMaterial
+    mat.emissiveIntensity = 1.4 + pulse * 1.6
+    this.beaconLight.intensity = 10 + pulse * 14
+    this.beacon.rotation.y += dt * 0.5
+    this.beaconCore.position.y = 7.4 + Math.sin(this.time * 1.4) * 0.12
+    for (let i = 0; i < this.lampLights.length; i += 1) {
+      const flicker = i === 1 ? (Math.sin(this.time * 23) > 0.82 ? 0.15 : 1) : 1
+      this.lampLights[i].intensity = 9 * flicker
+    }
+  }
+
+  private buildRoad(): void {
+    const lineMat = new THREE.MeshStandardMaterial({ color: '#c8c2a4', roughness: 0.8, emissive: '#2a2718', emissiveIntensity: 0.4 })
+    for (let z = -32; z <= 34; z += 6) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.02, 2.6), lineMat)
+      dash.position.set(0, 0.02, z)
       this.scene.add(dash)
     }
-    const crackMat = new THREE.MeshBasicMaterial({ color: '#151a19', transparent: true, opacity: 0.58 })
-    for (const [x, z, w, length, rotation] of [[-2, 22, 0.08, 3.6, 0.32], [3.5, 9, 0.06, 2.7, -0.56], [-1.2, -2, 0.07, 4.1, 0.2], [2, -21, 0.06, 3.4, -0.26], [-2.7, -37, 0.08, 2.2, 0.42]]) {
-      const crack = new THREE.Mesh(new THREE.BoxGeometry(w, 0.015, length), crackMat)
-      crack.position.set(x, 0.028, z)
-      crack.rotation.y = rotation
-      this.scene.add(crack)
-    }
-    this.addLamp(-7.5, 0, 21)
-    this.addLamp(7.5, 0, 2)
-    this.addLamp(-7.5, 0, -17)
-    this.addLamp(7.5, 0, -35)
-    this.addDebris(-6.9, 0.3, -4, 1.2)
-    this.addDebris(6.8, 0.25, -27, 0.9)
-  }
-
-  private buildBuildings(): void {
-    const shells = ['#454a46', '#51554f', '#404745', '#59574f']
-    const roofMat = new THREE.MeshStandardMaterial({ color: '#282e2c', roughness: 0.94 })
-    const windowMat = new THREE.MeshStandardMaterial({ color: '#58625c', emissive: '#806d4d', emissiveIntensity: 0.14, roughness: 0.7 })
-    const trim = new THREE.MeshStandardMaterial({ color: '#252b29', roughness: 0.88 })
+    const kerbMat = new THREE.MeshStandardMaterial({ color: '#23272c', roughness: 0.95 })
     for (const side of [-1, 1]) {
-      for (let i = 0; i < 5; i++) {
-        const z = -34 + i * 17
-        const width = 10.3 + (i % 2) * 1.4
-        const depth = 13.6 + (i % 3) * 1.2
-        const height = 10 + ((i * 7 + side * 3 + 20) % 9)
-        const x = side * (13.6 + width / 2)
-        const shell = new THREE.MeshStandardMaterial({ color: shells[(i + (side > 0 ? 1 : 0)) % shells.length], roughness: 0.96 })
-        const building = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), shell)
-        building.position.set(x, height / 2 - 0.05, z)
-        building.castShadow = true
-        building.receiveShadow = true
-        this.scene.add(building)
-        this.physics.addStaticBox(building.position, new THREE.Vector3(width, height, depth))
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.4, 0.34, depth + 0.4), roofMat)
-        roof.position.set(x, height + 0.08, z)
-        roof.castShadow = true
-        this.scene.add(roof)
-        const faceX = x - side * (width / 2 + 0.025)
-        for (let row = 1; row < Math.floor(height / 2.8); row++) {
-          for (let col = 0; col < 3; col++) {
-            const wx = x - side * (width * 0.32) + side * col * (width * 0.32)
-            const window = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 1.35), windowMat)
-            window.position.set(wx, row * 2.7 + 1.6, z - depth / 2 - 0.035)
-            window.material = windowMat
-            this.scene.add(window)
-          }
-        }
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.85, width * 0.56), trim)
-        awning.position.set(faceX, 3.1, z)
-        this.scene.add(awning)
-        if (i === 1 || i === 3) this.addVines(side * 9.1, z - 3, 0.65 + (i % 2) * 0.2)
+      const kerb = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.16, 76), kerbMat)
+      kerb.position.set(side * 8.6, 0.08, -1)
+      kerb.receiveShadow = true
+      this.scene.add(kerb)
+    }
+  }
+
+  private addBuilding(b: Building): void {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(b.w, b.h, b.d),
+      new THREE.MeshStandardMaterial({ color: b.tint, roughness: 0.93, metalness: 0.08 }),
+    )
+    mesh.position.set(b.x, b.h / 2, b.z)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    this.scene.add(mesh)
+
+    // Lit windows on the street-facing facade, collected into one instanced mesh later.
+    const side = b.x < 0 ? 1 : -1
+    const face = b.x + side * (b.w / 2 + 0.03)
+    const cols = Math.max(2, Math.floor(b.d / 2.6))
+    const rows = Math.max(2, Math.floor((b.h - 3) / 3.1))
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, side > 0 ? Math.PI / 2 : -Math.PI / 2, 0))
+    const scale = new THREE.Vector3(1, 1, 1)
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        if ((r * cols + c) % 4 === 0) continue
+        const pos = new THREE.Vector3(face, 2.6 + r * 3.1, b.z - b.d / 2 + 1.4 + c * 2.6)
+        this.windowMatrices.push(new THREE.Matrix4().compose(pos, q, scale))
       }
     }
   }
 
-  private buildWrecks(): void {
-    const rust = new THREE.MeshStandardMaterial({ color: '#554940', roughness: 0.9, metalness: 0.08 })
-    const glass = new THREE.MeshStandardMaterial({ color: '#384541', roughness: 0.24, metalness: 0.18 })
-    const tire = new THREE.MeshStandardMaterial({ color: '#171c1b', roughness: 1 })
-    const addCar = (x: number, z: number, yaw: number, bus = false) => {
-      const group = new THREE.Group()
-      const length = bus ? 7.1 : 4.6
-      const width = bus ? 2.5 : 2.1
-      const shell = new THREE.Mesh(new THREE.BoxGeometry(width, bus ? 2.3 : 1.1, length), rust)
-      shell.position.y = bus ? 1.08 : 0.65
-      shell.rotation.z = bus ? 0.035 : -0.04
-      shell.castShadow = true
-      shell.receiveShadow = true
-      group.add(shell)
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(width * 0.82, bus ? 0.8 : 0.8, length * 0.52), glass)
-      cabin.position.set(0, bus ? 2.12 : 1.34, -length * 0.03)
-      group.add(cabin)
-      const wheel = new THREE.CylinderGeometry(bus ? 0.46 : 0.38, bus ? 0.46 : 0.38, 0.22, 12)
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        const w = new THREE.Mesh(wheel, tire)
-        w.rotation.z = Math.PI / 2
-        w.position.set(sx * width * 0.49, 0.4, sz * length * 0.31)
-        group.add(w)
-      }
-      group.position.set(x, 0, z)
-      group.rotation.y = yaw
-      this.scene.add(group)
-      this.physics.addStaticBox(group.position.clone().add(new THREE.Vector3(0, 0.9, 0)), new THREE.Vector3(width, 1.65, length), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw))
-    }
-    addCar(-4.9, 8.3, -0.08, true)
-    addCar(5.1, -5.1, 0.13)
-    addCar(-5.2, -29, -0.1)
-    this.addDebris(4.8, 0.22, 23, 1.1)
-    this.addDebris(-4.7, 0.2, -11, 0.78)
+  private addWindows(): void {
+    if (!this.windowMatrices.length) return
+    const mat = new THREE.MeshStandardMaterial({
+      color: '#0b1620',
+      emissive: '#8ad4ff',
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+      metalness: 0.1,
+    })
+    const instanced = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.95, 1.35), mat, this.windowMatrices.length)
+    this.windowMatrices.forEach((m, i) => instanced.setMatrixAt(i, m))
+    instanced.instanceMatrix.needsUpdate = true
+    this.scene.add(instanced)
   }
 
-  private buildOvergrowth(): void {
-    const bark = new THREE.MeshStandardMaterial({ color: '#393c30', roughness: 1 })
-    const leaves = ['#415141', '#59644a', '#737254'].map(color => new THREE.MeshStandardMaterial({ color, roughness: 0.98 }))
-    for (const side of [-1, 1]) for (let i = 0; i < 8; i++) {
-      const x = side * (9.7 + (i % 3) * 0.8)
-      const z = -39 + i * 10.7
-      if ((side < 0 && i === 6) || (side > 0 && i === 3)) continue
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.18, 1.6, 6), bark)
-      trunk.position.set(x, 0.8, z)
-      trunk.castShadow = true
-      this.scene.add(trunk)
-      const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(0.78, 0), leaves[i % leaves.length])
-      crown.position.set(x + side * 0.1, 1.75, z)
-      crown.scale.set(1, 1.1, 0.9)
-      crown.castShadow = true
-      this.scene.add(crown)
-      this.physics.addStaticCylinder(new THREE.Vector3(x, 0.8, z), 0.18, 1.6)
-      if (i % 2 === 0) this.addVines(x, z + 2.1, 0.45)
-    }
-    for (let i = 0; i < 7; i++) {
-      const patch = new THREE.Mesh(new THREE.SphereGeometry(0.38 + (i % 3) * 0.1, 8, 6), leaves[(i + 1) % leaves.length])
-      patch.scale.y = 0.45
-      patch.position.set(i % 2 ? 9.1 : -9.2, 0.24, 28 - i * 9.5)
-      this.scene.add(patch)
-    }
+  private addProps(): void {
+    this.addContainer(-9.5, -2, 0x3f4a34)
+    this.addContainer(9.5, 4, 0x4a3a2c)
+    this.addContainer(-10, 20, 0x37414a)
+    this.addCar(3.4, 14, 0.08, 0x39424d)
+    this.addCar(-3.6, -6, -0.06, 0x4a3b39)
+    this.addCar(3.8, -24, 0.12, 0x2f3a41)
+    for (const [x, z] of [[-7, 8], [7, 1], [-8, -14], [8, -26]] as const) this.addBarrel(x, z)
+    for (const [x, z, rot] of [[-8.6, 18, 0], [8.6, -12, 0.2], [-8.6, -28, -0.1]] as const) this.addLamp(x, z, rot)
   }
 
-  private buildSignal(): THREE.Group {
+  private addContainer(x: number, z: number, tint: number): void {
+    const w = 2.6
+    const h = 2.7
+    const d = 6
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      new THREE.MeshStandardMaterial({ color: tint, roughness: 0.86, metalness: 0.35 }),
+    )
+    box.position.set(x, h / 2, z)
+    box.castShadow = true
+    box.receiveShadow = true
+    this.scene.add(box)
+    this.obstacles.push({ x, z, hx: w / 2, hz: d / 2 })
+  }
+
+  private addCar(x: number, z: number, rotY: number, tint: number): void {
     const group = new THREE.Group()
-    const dark = new THREE.MeshStandardMaterial({ color: '#2b302e', roughness: 0.84, metalness: 0.2 })
-    const lampMat = new THREE.MeshStandardMaterial({ color: '#9e6f43', emissive: '#d68a39', emissiveIntensity: 0.32, roughness: 0.38 })
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 1.1), dark)
-    plinth.position.y = 0.45
-    plinth.castShadow = true
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.08, 2.9, 8), dark)
-    mast.position.set(0.48, 2, -0.12)
-    const cross = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.045, 0.08), dark)
-    cross.position.set(0.48, 3.2, -0.12)
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.24, 0.34), lampMat)
-    lamp.position.set(0.48, 3.02, -0.12)
-    lamp.castShadow = true
-    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.6, 8), dark)
-    antenna.position.set(-0.52, 1.6, 0.08)
-    group.add(plinth, mast, cross, lamp, antenna)
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.035, 8, 48), new THREE.MeshBasicMaterial({ color: '#a76c3d', transparent: true, opacity: 0.72 }))
-    ring.rotation.x = Math.PI / 2
-    ring.position.y = 0.06
-    group.add(ring)
-    group.position.set(this.signalPosition.x, 0, this.signalPosition.z)
-    group.userData.lamp = lamp
+    const paint = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.55, metalness: 0.55 })
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.62, 4.1), paint)
+    body.position.y = 0.62
+    body.castShadow = true
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.55, 2), new THREE.MeshStandardMaterial({ color: '#0d1418', roughness: 0.25, metalness: 0.7 }))
+    cabin.position.set(0, 1.16, -0.15)
+    cabin.castShadow = true
+    group.add(body, cabin)
+    group.position.set(x, 0, z)
+    group.rotation.y = rotY
     this.scene.add(group)
-    this.physics.addStaticBox(new THREE.Vector3(group.position.x, 0.45, group.position.z), new THREE.Vector3(1.4, 0.9, 1.1))
-    return group
+    this.obstacles.push({ x, z, hx: 1.05, hz: 2.15 })
   }
 
-  private addLamp(x: number, y: number, z: number): void {
-    const poleMat = new THREE.MeshStandardMaterial({ color: '#343936', roughness: 0.84, metalness: 0.28 })
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 5.3, 8), poleMat)
-    pole.position.set(x, y + 2.65, z)
-    pole.castShadow = true
-    this.scene.add(pole)
-    this.physics.addStaticCylinder(new THREE.Vector3(x, 2.65, z), 0.12, 5.3)
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.18, 0.32), new THREE.MeshStandardMaterial({ color: '#887351', emissive: '#b18851', emissiveIntensity: 0.48, roughness: 0.4 }))
-    head.position.set(x, 5.26, z)
-    this.scene.add(head)
-    const light = new THREE.PointLight('#c29b69', 0.55, 10, 2)
-    light.position.set(x, 4.95, z)
+  private addBarrel(x: number, z: number): void {
+    const barrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.36, 0.36, 0.95, 14),
+      new THREE.MeshStandardMaterial({ color: '#5b3a24', roughness: 0.75, metalness: 0.4 }),
+    )
+    barrel.position.set(x, 0.48, z)
+    barrel.castShadow = true
+    barrel.receiveShadow = true
+    this.scene.add(barrel)
+    this.obstacles.push({ x, z, hx: 0.4, hz: 0.4 })
+  }
+
+  private addLamp(x: number, z: number, rot: number): void {
+    const group = new THREE.Group()
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 6.4, 8), new THREE.MeshStandardMaterial({ color: '#2c3138', roughness: 0.8, metalness: 0.5 }))
+    pole.position.y = 3.2
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.12, 0.12), new THREE.MeshStandardMaterial({ color: '#2c3138', metalness: 0.6, roughness: 0.6 }))
+    arm.position.set(x < 0 ? 0.7 : -0.7, 6.3, 0)
+    const bulb = new THREE.Mesh(
+      new THREE.BoxGeometry(0.6, 0.12, 0.3),
+      new THREE.MeshStandardMaterial({ color: '#ffe9b8', emissive: '#ffd27a', emissiveIntensity: 2.2, toneMapped: false }),
+    )
+    bulb.position.set(x < 0 ? 1.35 : -1.35, 6.22, 0)
+    group.add(pole, arm, bulb)
+    group.position.set(x, 0, z)
+    group.rotation.y = rot
+    this.scene.add(group)
+    const light = new THREE.PointLight('#ffd9a0', 9, 22, 2)
+    light.position.set(x + (x < 0 ? 1.2 : -1.2), 6.1, z)
     this.scene.add(light)
-    this.lights.push(light)
+    this.lampLights.push(light)
   }
 
-  private addDebris(x: number, y: number, z: number, scale: number): void {
-    const palette = ['#504b41', '#5a5147', '#65655b']
-    const mat = new THREE.MeshStandardMaterial({ color: palette[Math.floor(Math.abs(x + z)) % palette.length], roughness: 0.98 })
-    for (let i = 0; i < 5; i++) {
-      const piece = new THREE.Mesh(new THREE.BoxGeometry(0.28 + (i % 2) * 0.24, 0.16 + (i % 3) * 0.08, 0.35 + (i % 2) * 0.18), mat)
-      piece.position.set(x + (i - 2) * scale * 0.36, y + 0.08, z + Math.sin(i * 5) * scale * 0.45)
-      piece.rotation.y = i * 0.74
-      piece.rotation.z = i % 2 ? 0.08 : -0.12
-      piece.castShadow = true
-      this.scene.add(piece)
-    }
+  private addSignal(): void {
+    const mast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.24, 7.2, 10),
+      new THREE.MeshStandardMaterial({ color: '#3b444c', roughness: 0.7, metalness: 0.6 }),
+    )
+    mast.position.set(this.signalPosition.x, 3.6, this.signalPosition.z)
+    mast.castShadow = true
+    this.scene.add(mast)
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(1.5, 2.1, 40),
+      new THREE.MeshStandardMaterial({ color: '#3fe6ff', emissive: '#3fe6ff', emissiveIntensity: 1.6, transparent: true, opacity: 0.55, side: THREE.DoubleSide, toneMapped: false }),
+    )
+    ring.rotation.x = -Math.PI / 2
+    ring.position.set(this.signalPosition.x, 0.05, this.signalPosition.z)
+    this.scene.add(ring)
+
+    this.beaconCore.position.set(0, 7.4, 0)
+    this.beaconLight.position.set(0, 7.2, 0)
+    this.beacon.add(this.beaconCore, this.beaconLight)
+    this.beacon.position.copy(this.signalPosition)
+    this.scene.add(this.beacon)
   }
 
-  private addVines(x: number, z: number, scale: number): void {
-    const vineMat = new THREE.MeshStandardMaterial({ color: '#33483a', roughness: 1 })
-    for (let i = 0; i < 4; i++) {
-      const vine = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.06, 1.7 + (i % 2) * 0.9, 5), vineMat)
-      vine.position.set(x + (i - 1.5) * 0.18 * scale, 2.1 + (i % 2) * 0.4, z + (i % 2) * 0.16)
-      vine.rotation.z = (i - 1.5) * 0.1
-      this.scene.add(vine)
+  private addPerimeter(): void {
+    const mat = new THREE.MeshStandardMaterial({ color: '#20252b', roughness: 0.9, metalness: 0.2 })
+    const { minX, maxX, minZ, maxZ } = this.bounds
+    const walls: Array<[number, number, number, number]> = [
+      [minX, 0, 0.5, 70],
+      [maxX, 0, 0.5, 70],
+      [0, minZ, 58, 0.5],
+      [0, maxZ, 58, 0.5],
+    ]
+    for (const [x, z, w, d] of walls) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w || 0.5, 3.2, d || 0.5), mat)
+      wall.position.set(x, 1.6, z)
+      wall.castShadow = true
+      wall.receiveShadow = true
+      this.scene.add(wall)
     }
   }
 }
