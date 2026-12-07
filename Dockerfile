@@ -1,4 +1,4 @@
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 RUN echo "os-refresh 2026-06-05" && apk upgrade --no-cache
 COPY package.json package-lock.json ./
@@ -6,7 +6,7 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:24-alpine AS runtime
+FROM node:26-alpine AS runtime
 WORKDIR /app
 RUN echo "os-refresh 2026-06-05" && apk upgrade --no-cache
 ENV NODE_ENV=production \
