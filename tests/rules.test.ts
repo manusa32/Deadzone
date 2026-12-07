@@ -1,73 +1,119 @@
 import { describe, expect, it } from 'vitest'
 import { CONFIG } from '../src/game/config'
-import { collect, createRun, damage, formatClock, stars, tick } from '../src/game/rules'
+import {
+  collect,
+  complete,
+  createRun,
+  damage,
+  fire,
+  formatClock,
+  heal,
+  MAGAZINE_SIZE,
+  objectiveMet,
+  reload,
+  scoreOf,
+  stars,
+  tick,
+} from '../src/game/rules'
 
 describe('run rules', () => {
-  it('scores cores with a combo multiplier that resets after the window', () => {
-    let s = createRun(10)
-    let r = collect(s)
-    expect(r.points).toBe(CONFIG.score.core)
-    s = collect(r.state).state
-    expect(s.combo).toBe(2)
-    expect(s.score).toBe(CONFIG.score.core * 3)
-    s = tick(s, CONFIG.score.comboWindow + 0.01)
-    expect(s.combo).toBe(0)
-    r = collect(s)
-    expect(r.points).toBe(CONFIG.score.core)
+  it('starts a full mission with a loaded pistol', () => {
+    const run = createRun()
+    expect(run.phase).toBe('playing')
+    expect(run.health).toBe(CONFIG.run.maxHealth)
+    expect(run.magazine).toBe(MAGAZINE_SIZE)
+    expect(run.reserveAmmo).toBe(CONFIG.run.reserveAmmo)
+    expect(run.evidence).toBe(false)
+    expect(objectiveMet(run)).toBe(false)
   })
 
-  it('caps the combo', () => {
-    let s = createRun(20)
-    for (let i = 0; i < 10; i += 1) s = collect(s).state
-    expect(s.combo).toBe(CONFIG.score.comboMax)
+  it('spends rounds and refills only from reserve ammo', () => {
+    const run = createRun()
+    expect(fire(run)).toBe(true)
+    expect(run.magazine).toBe(MAGAZINE_SIZE - 1)
+
+    run.magazine = 2
+    run.reserveAmmo = 5
+    expect(reload(run)).toBe(true)
+    expect(run.magazine).toBe(MAGAZINE_SIZE)
+    expect(run.reserveAmmo).toBe(0)
+
+    expect(reload(run)).toBe(false)
+    run.magazine = 0
+    expect(fire(run)).toBe(false)
   })
 
-  it('wins on the last core and adds time and life bonuses', () => {
-    let s = createRun(1)
-    s = tick(s, 10)
-    s = collect(s).state
-    expect(s.phase).toBe('won')
-    expect(s.timeBonus).toBe(Math.ceil(CONFIG.run.seconds - 10) * CONFIG.score.timeBonus)
-    expect(s.lifeBonus).toBe(CONFIG.run.lives * CONFIG.score.lifeBonus)
-    expect(s.score).toBe(CONFIG.score.core + s.timeBonus + s.lifeBonus)
+  it('needs the tape and three scrap before the beacon can transmit', () => {
+    const run = createRun()
+    expect(collect(run, 'evidence')).toBe(true)
+    expect(objectiveMet(run)).toBe(false)
+    for (let i = 0; i < CONFIG.run.scrapNeeded; i++) expect(collect(run, 'scrap')).toBe(true)
+    expect(run.scrap).toBe(CONFIG.run.scrapNeeded)
+    expect(collect(run, 'scrap')).toBe(false)
+    expect(objectiveMet(run)).toBe(true)
+    expect(complete(run)).toBe(true)
+    expect(run.phase).toBe('won')
   })
 
-  it('ignores hits while invulnerable but not falls', () => {
-    let s = createRun(5)
-    s = damage(s).state
-    expect(s.lives).toBe(CONFIG.run.lives - 1)
-    expect(damage(s).hurt).toBe(false)
-    s = damage(s, true).state
-    expect(s.lives).toBe(CONFIG.run.lives - 2)
+  it('refuses extraction while the objective is incomplete', () => {
+    const run = createRun()
+    expect(complete(run)).toBe(false)
+    expect(run.phase).toBe('playing')
   })
 
-  it('loses on zero lives or when time runs out', () => {
-    let s = createRun(5)
-    for (let i = 0; i < CONFIG.run.lives; i += 1) s = damage(s, true).state
-    expect(s.phase).toBe('lost')
-    expect(s.loseReason).toBe('lives')
-    const t = tick(createRun(5), CONFIG.run.seconds)
-    expect(t.phase).toBe('lost')
-    expect(t.loseReason).toBe('time')
+  it('applies damage once per invulnerability window', () => {
+    const run = createRun()
+    expect(damage(run, 20)).toBe(true)
+    expect(run.health).toBe(CONFIG.run.maxHealth - 20)
+    expect(damage(run, 20)).toBe(false)
+    tick(run, CONFIG.run.invulnerable)
+    expect(damage(run, 20)).toBe(true)
   })
 
-  it('freezes state after the run ends', () => {
-    const lost = tick(createRun(5), CONFIG.run.seconds)
-    expect(tick(lost, 1)).toBe(lost)
-    expect(collect(lost).points).toBe(0)
+  it('ends the run when health or the clock runs out', () => {
+    const shot = createRun()
+    damage(shot, CONFIG.run.maxHealth + 10)
+    expect(shot.phase).toBe('lost')
+    expect(shot.loseReason).toBe('health')
+
+    const slow = createRun()
+    tick(slow, CONFIG.run.seconds + 1)
+    expect(slow.phase).toBe('lost')
+    expect(slow.loseReason).toBe('time')
+    expect(slow.timeLeft).toBe(0)
   })
 
-  it('rates stars', () => {
-    let s = collect(createRun(1)).state
-    expect(stars(s)).toBe(3)
-    s = collect(damage(tick(createRun(1), CONFIG.run.seconds * 0.6)).state).state
-    expect(stars(s)).toBe(1)
-    expect(stars(createRun(1))).toBe(0)
+  it('heals only when a medkit is available and health is missing', () => {
+    const run = createRun()
+    expect(heal(run)).toBe(false)
+    damage(run, 40)
+    expect(heal(run)).toBe(true)
+    expect(run.medkits).toBe(CONFIG.run.startMedkits - 1)
+    expect(run.health).toBe(CONFIG.run.maxHealth - 40 + CONFIG.weapon.medkitHeal)
+    expect(heal(run)).toBe(false)
   })
 
-  it('formats the clock', () => {
-    expect(formatClock(150)).toBe('2:30')
-    expect(formatClock(59.2)).toBe('1:00')
+  it('scores a successful extraction above a failed run and awards stars', () => {
+    const lost = createRun()
+    lost.kills = 2
+    lost.scrap = 1
+    const lostScore = scoreOf(lost)
+    expect(stars(lost)).toBe(0)
+
+    const won = createRun()
+    won.kills = 2
+    won.scrap = 3
+    won.evidence = true
+    won.phase = 'won'
+    won.health = 100
+    won.timeLeft = 200
+    expect(scoreOf(won)).toBeGreaterThan(lostScore)
+    expect(stars(won)).toBe(3)
+  })
+
+  it('formats the clock as minutes and seconds', () => {
     expect(formatClock(0)).toBe('0:00')
+    expect(formatClock(65.2)).toBe('1:06')
+    expect(formatClock(360)).toBe('6:00')
   })
 })

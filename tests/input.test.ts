@@ -51,11 +51,11 @@ describe('controller input', () => {
     })
   }
 
-  it('recognizes each physical dash press even when another dash binding is held', () => {
+  it('recognizes each physical sprint press even when another sprint binding is held', () => {
     const p = pads[0]!
-    button(p, 5, true); input.update(); expect(input.consume('dash')).toBe(true)
-    button(p, 2, true); input.update(); expect(input.consume('dash')).toBe(true)
-    input.update(); expect(input.consume('dash')).toBe(false); expect(input.held('dash')).toBe(true)
+    button(p, 4, true); input.update(); expect(input.consume('sprint')).toBe(true)
+    button(p, 10, true); input.update(); expect(input.consume('sprint')).toBe(true)
+    input.update(); expect(input.consume('sprint')).toBe(false); expect(input.held('sprint')).toBe(true)
   })
   it('clears previous pad buttons after disconnect so reconnect presses work', () => {
     button(pads[0]!, 0, true); input.update(); expect(input.consume('confirm')).toBe(true)
